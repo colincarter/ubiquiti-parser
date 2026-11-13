@@ -85,6 +85,17 @@ void add_address(struct ubiquity *ubi, const char *ip, const char *mac) {
 }
 
 
+void print_addresses(struct ubiquity *ubi) {
+    struct ip_mac_address *current = ubi->addresses;
+
+    while (current != NULL) {
+        printf("%p->", current);
+        current = current->next;
+    }
+
+    printf("\n");
+}
+
 static bool parse_v1_packet(struct ubiquity *ubi, uint8_t *data) {
     ubi->protocol = v1;
 
@@ -212,8 +223,17 @@ void free_addresses(struct ubiquity *ubi) {
         free(ip_mac);
 
         ip_mac = m;
-    }
+    struct ip_mac_address *head = ubi->addresses;
 
+    while (head != NULL) {
+        struct ip_mac_address *new_head = head->next;
+
+        free(head->ip_address);
+        free(head->mac_address);
+        free(head);
+
+        head = new_head;
+    }
 }
 
 void free_parsed_data(struct ubiquity *u) {
@@ -225,31 +245,24 @@ void free_parsed_data(struct ubiquity *u) {
 }
 
 int main() {
+    int retcode = 0;
+    
     struct ubiquity *parsed_data = new_parsed_data();
     if (parsed_data == NULL) {
-        goto error_no_free;
+        retcode = 1;
+        goto error;
     }
     
     bool parse_ok = parse(parsed_data, (uint8_t *)data, sizeof(data));
     if (!parse_ok) {
+        retcode = 1;
         goto error;
     }
 
-    // for(int i = 0; i < MAX_MAC_ADDRESSES; i++) {
-    //     if (parsed_data.mac_addresses[i][0] != 0 ) {
-    //         printf("%s\n", parsed_data.mac_addresses[i]);
-    //     }
-    // }
-    
-    for(struct ip_mac_address *m = parsed_data->addresses; m != NULL; m = m->next) {
-        printf("ip address=%s\n", m->ip_address);
-        printf("mac address=%s\n", m->mac_address);
-    }
-
-    exit(0);
+    print_addresses(parsed_data);
 
 error:
     free_parsed_data(parsed_data);
-error_no_free:
-    exit(1);
+
+    exit(retcode);
 }
