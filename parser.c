@@ -125,6 +125,8 @@ void read_ip_address(uint8_t *data, char *ip_address) {
 }
 
 static bool parse_v2_packet(uint8_t cmd, struct ubiquity *ubi, uint8_t *data, size_t len) {
+    char mac_address[MAC_ADDRESS_LENGTH] = {0};
+    char ip_address[IP_ADDRESS_LENGTH] = {0};
     uint8_t *d = data;
     uint8_t *end = d + len;
 
@@ -142,9 +144,6 @@ static bool parse_v2_packet(uint8_t cmd, struct ubiquity *ubi, uint8_t *data, si
 
         switch (type) {
             case V2_IPINFO: {
-                    // tld.data is 6 bytes
-                    char mac_address[MAC_ADDRESS_LENGTH] = {0};
-                    char ip_address[IP_ADDRESS_LENGTH] = {0};
                     read_mac_address(d, mac_address);
                     read_ip_address(d + 6, ip_address);
                     add_address(ubi, ip_address, mac_address);
@@ -202,15 +201,17 @@ struct ubiquity *new_parsed_data() {
 void free_addresses(struct ubiquity *ubi) {
     if (ubi->addresses == NULL) return;
 
-    struct ip_mac_address *m = ubi->addresses;
+    struct ip_mac_address *ip_mac = ubi->addresses;
 
-    while (m != NULL) {
-        free(m->ip_address);
-        free(m->mac_address);
+    while (ip_mac != NULL) {
+        free(ip_mac->ip_address);
+        // free(ip_mac->mac_address);
 
-        m = m->next;
+        struct ip_mac_address *m = ip_mac->next;
 
-        free(m);
+        free(ip_mac);
+
+        ip_mac = m;
     }
 
 }
