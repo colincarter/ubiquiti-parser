@@ -1,6 +1,2 @@
-parser
-*.o
-valgrind-out.txt
-tests
-tests-sanitize
-*.dSYM
+# Dafny build output (make writes it to build/)
+/build/

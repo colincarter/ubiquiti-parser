@@ -1,48 +1,33 @@
-CC       = cc
-CFLAGS   = -std=c23 -Wall -Wextra -Werror -g -O0
-SANITIZE = -fsanitize=address,undefined -fno-omit-frame-pointer
+# Dafny build. `make verify` proves the parser; the other targets also
+# verify first, because Dafny never compiles code that fails to verify.
+#
+# Dafny installs as a .NET tool in ~/.dotnet/tools, which may not be on PATH.
 
-# make DEBUG=1 traces parsing on stderr
-ifdef DEBUG
-CFLAGS += -DDEBUG
-endif
+DAFNY ?= $(or $(shell command -v dafny),$(HOME)/.dotnet/tools/dafny)
+SRCS  = src/ubiquiti.dfy src/sample.dfy
 
-.PHONY: all test sanitize clean leak-linux leak-mac
+.PHONY: all verify run test test-all audit clean
 
-all: parser
+all: verify
 
-parser: main.o parser.o
-	$(CC) $(CFLAGS) -o $@ $^
+verify:
+	$(DAFNY) verify $(SRCS) src/main.dfy tests/tests.dfy
 
-tests: tests.o parser.o
-	$(CC) $(CFLAGS) -o $@ $^
+# Build output goes to build/ rather than next to the sources.
+run:
+	$(DAFNY) build --output:build/main src/main.dfy $(SRCS)
+	dotnet build/main.dll
 
-%.o: %.c parser.h
-	$(CC) $(CFLAGS) -c -o $@ $<
+test: audit
+	$(DAFNY) test --output:build/tests tests/tests.dfy $(SRCS)
 
-main.o tests.o: sample_packet.h
+# Run the tests compiled to C# (the default), Python and Java.
+test-all: test
+	$(DAFNY) test --target:py --output:build/tests-py tests/tests.dfy $(SRCS)
+	$(DAFNY) test --target:java --output:build/tests-java tests/tests.dfy $(SRCS)
 
-test: tests
-	./tests
-
-# Build the tests with address and undefined-behaviour sanitizers and run them.
-sanitize: tests.c parser.c parser.h sample_packet.h
-	$(CC) $(CFLAGS) $(SANITIZE) -o tests-sanitize tests.c parser.c
-	./tests-sanitize
+audit:
+	./audit.sh
 
 clean:
-	rm -rf *.o *.dSYM parser tests tests-sanitize valgrind-out.txt
-
-leak-linux: parser tests
-	rm -f valgrind-out.txt
-	valgrind --leak-check=full \
-			 --show-leak-kinds=all \
-			 --track-origins=yes \
-			 --verbose \
-			 --log-file=valgrind-out.txt \
-			 ./parser
-	valgrind --leak-check=full --error-exitcode=1 ./tests
-
-leak-mac: parser tests
-	leaks --atExit -- ./parser
-	leaks --atExit -- ./tests
+	rm -rf build
