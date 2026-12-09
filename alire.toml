@@ -26,4 +26,4 @@ type = "test"
 command = ["bin/parser_tests"]
 
 [[depends-on]]
-gnatprove = "^15.1.0"
+gnatprove = "~16.1.0"
