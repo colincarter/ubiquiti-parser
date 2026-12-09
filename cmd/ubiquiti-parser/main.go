@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 
@@ -10,13 +11,22 @@ import (
 )
 
 func main() {
-	packet, err := parser.Parse(parser.SamplePacket())
-	if err != nil {
+	var packet parser.Packet
+	if err := parser.ParseInto(&packet, parser.SamplePacket()); err != nil {
 		fmt.Fprintln(os.Stderr, "Failed to parse:", err)
 		os.Exit(1)
 	}
 
+	// Format each line into one reused buffer instead of a new string.
+	out := bufio.NewWriter(os.Stdout)
+	var line []byte
 	for _, address := range packet.Addresses {
-		fmt.Println(address)
+		line, _ = address.AppendText(line[:0])
+		line = append(line, '\n')
+		out.Write(line)
+	}
+	if err := out.Flush(); err != nil {
+		fmt.Fprintln(os.Stderr, "Failed to write:", err)
+		os.Exit(1)
 	}
 }
