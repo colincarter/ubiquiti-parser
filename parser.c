@@ -1,17 +1,14 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
-#include <limits.h>
+#include <stddef.h>
 #include <stdlib.h>
-#include <stdbool.h>
 #include "parser.h"
 
-#define MAX_MAC_ADDRESSES   10
-#define MAX_IP_ADDRESSES    10
-#define MAC_ADDRESS_LENGTH  17+1
-#define IP_ADDRESS_LENGTH   16+1
+constexpr size_t MAC_ADDRESS_LENGTH = 17 + 1; // "AA:BB:CC:DD:EE:FF" + NUL
+constexpr size_t IP_ADDRESS_LENGTH  = 15 + 1; // "255.255.255.255" + NUL
 
-const uint8_t data[] = {
+static constexpr uint8_t data[] = {
   2, 6, 0, 155, 2, 0, 10, 252, 236, 218, 25, 99, 240, 192, 168, 1, 20, 1, 0, 6,
   252, 236, 218, 25, 99, 240, 10, 0, 4, 0, 13, 248, 59, 11, 0, 4, 85, 66, 78,
   84, 12, 0, 4, 85, 55, 76, 84, 3, 0, 36, 66, 90, 46, 113, 99, 97, 57, 53, 54,
@@ -22,9 +19,9 @@ const uint8_t data[] = {
   27, 0, 5, 51, 46, 52, 46, 49, 36, 0, 8, 90, 86, 255, 125, 241, 210, 243, 21
 };
 
-uint16_t read_uint16_be(uint16_t value) {
-    return (((value & 0x00FF) << 8) |
-            ((value & 0xFF00) >> 8));
+// Read a big-endian uint16 byte by byte (no unaligned access or aliasing issues).
+static inline uint16_t read_uint16_be(const uint8_t *p) {
+    return (uint16_t)((p[0] << 8) | p[1]);
 }
 
 struct header {
@@ -33,9 +30,12 @@ struct header {
     uint16_t length;
 };
 
-enum protocol {
+constexpr size_t HEADER_SIZE = 4; // version + cmd + length on the wire
+static_assert(sizeof(struct header) == HEADER_SIZE);
+
+enum protocol : uint8_t {
     v1 = 1,
-    v2 = 2
+    v2 = 2,
 };
 
 struct ip_mac_address {
@@ -50,20 +50,20 @@ struct ubiquity {
     struct ip_mac_address *addresses;
 };
 
-void add_address(struct ubiquity *ubi, const char *ip, const char *mac) {
+static void add_address(struct ubiquity *ubi, const char *ip, const char *mac) {
     struct ip_mac_address *new = malloc(sizeof(struct ip_mac_address));
-    if (new == NULL) {
+    if (new == nullptr) {
         return;
     }
 
     char *new_ip_address = malloc(IP_ADDRESS_LENGTH);
-    if (new_ip_address == NULL) {
+    if (new_ip_address == nullptr) {
         free(new);
         return;
     }
 
     char *new_mac_address = malloc(MAC_ADDRESS_LENGTH);
-    if (new_mac_address == NULL) {
+    if (new_mac_address == nullptr) {
         free(new_ip_address);
         free(new);
         return;
@@ -74,92 +74,70 @@ void add_address(struct ubiquity *ubi, const char *ip, const char *mac) {
 
     new->ip_address = new_ip_address;
     new->mac_address = new_mac_address;
-
-    if (ubi->addresses == NULL) {
-        new->next = NULL;
-    } else {
-        new->next = ubi->addresses;
-    }
+    new->next = ubi->addresses; // push onto the front of the list
 
     ubi->addresses = new;
 }
 
-
-void print_addresses(struct ubiquity *ubi) {
-    struct ip_mac_address *current = ubi->addresses;
-
-    while (current != NULL) {
-        printf("%p->", current);
-        current = current->next;
+static void print_addresses(const struct ubiquity *ubi) {
+    for (const struct ip_mac_address *current = ubi->addresses;
+         current != nullptr;
+         current = current->next) {
+        printf("%p->", (const void *)current);
     }
 
     printf("\n");
 }
 
-static bool parse_v1_packet(struct ubiquity *ubi, uint8_t *data) {
+[[nodiscard]]
+static bool parse_v1_packet(struct ubiquity *ubi, [[maybe_unused]] const uint8_t *data) {
     ubi->protocol = v1;
-
     return true;
 }
 
-const char *hex_val = "0123456789ABCDEF";
-
-// Given a byte return the hex equivalent
-// 2 bytes result: 255 => FF
-void byte_to_hex(uint8_t byte, char *hex) {
-    char *out = hex;
-    out[0] = hex_val[(byte >> 4) & 0xf];
-    out[1] = hex_val[byte & 0xf];
+static void read_mac_address(const uint8_t *data, char mac_address[static MAC_ADDRESS_LENGTH]) {
+    snprintf(mac_address, MAC_ADDRESS_LENGTH, "%02X:%02X:%02X:%02X:%02X:%02X",
+             data[0], data[1], data[2], data[3], data[4], data[5]);
 }
 
-void read_mac_address(uint8_t *data, char *mac_address) {
-    char *mac = mac_address;
-    for (int i = 0; i < 6; i++) {
-        byte_to_hex(data[i], mac);
-
-        mac += 2; // skip data just written
-
-        if (i != 5) {
-            *mac++ = ':';
-        }
-    }
-
-    *mac = '\0';  // 0 terminate string
+static void read_ip_address(const uint8_t *data, char ip_address[static IP_ADDRESS_LENGTH]) {
+    snprintf(ip_address, IP_ADDRESS_LENGTH, "%u.%u.%u.%u",
+             data[0], data[1], data[2], data[3]);
 }
 
-char byte_to_char(uint8_t b) {
-    return (char)b ;
-}
-
-void read_ip_address(uint8_t *data, char *ip_address) {
-    sprintf(ip_address, "%d.%d.%d.%d", data[0], data[1], data[2], data[3]);
-}
-
-static bool parse_v2_packet(uint8_t cmd, struct ubiquity *ubi, uint8_t *data, size_t len) {
-    char mac_address[MAC_ADDRESS_LENGTH] = {0};
-    char ip_address[IP_ADDRESS_LENGTH] = {0};
-    uint8_t *d = data;
-    uint8_t *end = d + len;
+[[nodiscard]]
+static bool parse_v2_packet([[maybe_unused]] uint8_t cmd, struct ubiquity *ubi,
+                            const uint8_t *data, size_t len) {
+    char mac_address[MAC_ADDRESS_LENGTH] = {};
+    char ip_address[IP_ADDRESS_LENGTH] = {};
+    const uint8_t *d = data + HEADER_SIZE;
+    const uint8_t *const end = data + len;
 
     ubi->protocol = v2;
 
-    d += sizeof(struct header);
-
-    while (d < end) {
-        uint8_t type = *d++;
-        uint16_t length = read_uint16_be(*(uint16_t *)d);
-
+    while (d + 3 <= end) {
+        const uint8_t type = *d++;
+        const uint16_t length = read_uint16_be(d);
         d += sizeof(uint16_t);
+
+        if (d + length > end) {
+            return false; // truncated TLV
+        }
 
         printf("type=%d length=%d\n", type, length);
 
         switch (type) {
             case V2_IPINFO: {
-                    read_mac_address(d, mac_address);
-                    read_ip_address(d + 6, ip_address);
-                    add_address(ubi, ip_address, mac_address);
-                    add_address(ubi, ip_address, mac_address);
+                if (length < 10) {
+                    return false; // 6 byte MAC + 4 byte IPv4
                 }
+                read_mac_address(d, mac_address);
+                read_ip_address(d + 6, ip_address);
+                add_address(ubi, ip_address, mac_address);
+                add_address(ubi, ip_address, mac_address);
+                break;
+            }
+            default:
                 break;
         }
 
@@ -169,15 +147,17 @@ static bool parse_v2_packet(uint8_t cmd, struct ubiquity *ubi, uint8_t *data, si
     return true;
 }
 
+[[nodiscard]]
+static bool parse(struct ubiquity *ubi, const uint8_t *d, size_t len) {
+    if (ubi == nullptr || d == nullptr || len < HEADER_SIZE) {
+        return false;
+    }
 
-bool parse(struct ubiquity *ubi, uint8_t *d, size_t len) {
-    uint8_t *data = d;
+    const uint8_t version = d[0];
+    const uint8_t cmd = d[1];
+    const uint16_t length = read_uint16_be(d + 2);
 
-    uint8_t version = *data++;
-    uint8_t cmd = *data++;
-    uint16_t length = read_uint16_be(*((uint16_t *)data));
-
-    if (length + 4 > len) {
+    if ((size_t)length + HEADER_SIZE > len) {
         return false;
     }
 
@@ -193,39 +173,28 @@ bool parse(struct ubiquity *ubi, uint8_t *d, size_t len) {
 
     if (version == 1 && cmd == 0) {
         return parse_v1_packet(ubi, d);
-    } else if (version == 2) {
+    }
+    if (version == 2) {
         return parse_v2_packet(cmd, ubi, d, len);
     }
 
     return false;
 }
 
-struct ubiquity *new_parsed_data() {
+[[nodiscard]]
+static struct ubiquity *new_parsed_data(void) {
     struct ubiquity *new = malloc(sizeof(struct ubiquity));
-    if (new != NULL) {
-        new->addresses = NULL;
+    if (new != nullptr) {
+        new->addresses = nullptr;
     }
 
     return new;
 }
 
-void free_addresses(struct ubiquity *ubi) {
-    if (ubi->addresses == NULL) return;
-
-    struct ip_mac_address *ip_mac = ubi->addresses;
-
-    while (ip_mac != NULL) {
-        free(ip_mac->ip_address);
-        // free(ip_mac->mac_address);
-
-        struct ip_mac_address *m = ip_mac->next;
-
-        free(ip_mac);
-
-        ip_mac = m;
+static void free_addresses(struct ubiquity *ubi) {
     struct ip_mac_address *head = ubi->addresses;
 
-    while (head != NULL) {
+    while (head != nullptr) {
         struct ip_mac_address *new_head = head->next;
 
         free(head->ip_address);
@@ -234,28 +203,29 @@ void free_addresses(struct ubiquity *ubi) {
 
         head = new_head;
     }
+
+    ubi->addresses = nullptr;
 }
 
-void free_parsed_data(struct ubiquity *u) {
-    if (u == NULL) return;
+static void free_parsed_data(struct ubiquity *u) {
+    if (u == nullptr) return;
 
     free_addresses(u);
 
     free(u);
 }
 
-int main() {
-    int retcode = 0;
-    
+int main(void) {
+    int retcode = EXIT_SUCCESS;
+
     struct ubiquity *parsed_data = new_parsed_data();
-    if (parsed_data == NULL) {
-        retcode = 1;
+    if (parsed_data == nullptr) {
+        retcode = EXIT_FAILURE;
         goto error;
     }
-    
-    bool parse_ok = parse(parsed_data, (uint8_t *)data, sizeof(data));
-    if (!parse_ok) {
-        retcode = 1;
+
+    if (!parse(parsed_data, data, sizeof data)) {
+        retcode = EXIT_FAILURE;
         goto error;
     }
 
@@ -264,5 +234,5 @@ int main() {
 error:
     free_parsed_data(parsed_data);
 
-    exit(retcode);
+    return retcode;
 }

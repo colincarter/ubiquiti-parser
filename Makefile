@@ -1,5 +1,5 @@
 CC=cc
-CFLAGS=-Wall -Werror
+CFLAGS=-Wall -Werror -std=c23
 OBJ=parser.o
 
 %.o: %.c
