@@ -1,48 +1,43 @@
-CC       = cc
-CFLAGS   = -std=c23 -Wall -Wextra -Werror -g -O0
-SANITIZE = -fsanitize=address,undefined -fno-omit-frame-pointer
+# TinyGo build. The parser never allocates; `make noheap` proves it by
+# building the program with -gc=none (no heap: any code that could
+# allocate fails to link) and running it on an emulated Cortex-M
+# microcontroller in QEMU.
 
-# make DEBUG=1 traces parsing on stderr
-ifdef DEBUG
-CFLAGS += -DDEBUG
-endif
+TINYGO = tinygo
+GO     = go
+DEVICE = -target=cortex-m-qemu
+NOHEAP = $(DEVICE) -gc=none -scheduler=none
 
-.PHONY: all test sanitize clean leak-linux leak-mac
+.PHONY: all run noheap size test fuzz clean
 
-all: parser
+all: build/ubiquiti-parser
 
-parser: main.o parser.o
-	$(CC) $(CFLAGS) -o $@ $^
+build/ubiquiti-parser: parser/*.go cmd/ubiquiti-parser/*.go
+	$(TINYGO) build -o $@ ./cmd/ubiquiti-parser
 
-tests: tests.o parser.o
-	$(CC) $(CFLAGS) -o $@ $^
+run: build/ubiquiti-parser
+	./build/ubiquiti-parser
 
-%.o: %.c parser.h
-	$(CC) $(CFLAGS) -c -o $@ $<
+noheap:
+	$(TINYGO) run $(NOHEAP) ./cmd/ubiquiti-parser
 
-main.o tests.o: sample_packet.h
+# Code and memory used by the no-heap microcontroller build.
+size:
+	$(TINYGO) build $(NOHEAP) -size short -o build/ubiquiti-parser.elf ./cmd/ubiquiti-parser
 
-test: tests
-	./tests
+# The tests with Go (and its race detector), with TinyGo on this computer
+# and on the emulated microcontroller, then the no-heap build.
+test:
+	$(GO) vet ./...
+	$(GO) test -race ./...
+	$(TINYGO) test ./parser
+	$(TINYGO) test $(DEVICE) -short ./parser
+	$(MAKE) noheap
 
-# Build the tests with address and undefined-behaviour sanitizers and run them.
-sanitize: tests.c parser.c parser.h sample_packet.h
-	$(CC) $(CFLAGS) $(SANITIZE) -o tests-sanitize tests.c parser.c
-	./tests-sanitize
+# Go's built-in fuzzer. FUZZ_TIME=0 runs until stopped.
+FUZZ_TIME ?= 60s
+fuzz:
+	$(GO) test -run '^$$' -fuzz FuzzParse -fuzztime $(FUZZ_TIME) ./parser
 
 clean:
-	rm -rf *.o *.dSYM parser tests tests-sanitize valgrind-out.txt
-
-leak-linux: parser tests
-	rm -f valgrind-out.txt
-	valgrind --leak-check=full \
-			 --show-leak-kinds=all \
-			 --track-origins=yes \
-			 --verbose \
-			 --log-file=valgrind-out.txt \
-			 ./parser
-	valgrind --leak-check=full --error-exitcode=1 ./tests
-
-leak-mac: parser tests
-	leaks --atExit -- ./parser
-	leaks --atExit -- ./tests
+	rm -rf build
