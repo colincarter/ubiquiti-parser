@@ -1,48 +1,56 @@
-CC       = cc
-CFLAGS   = -std=c23 -Wall -Wextra -Werror -g -O0
-SANITIZE = -fsanitize=address,undefined -fno-omit-frame-pointer
+# D (LDC) build for the parser.
+#
+# Memory safety comes from the compiler: every module starts with `@safe:`,
+# which rejects pointer arithmetic, unsafe casts and other unchecked
+# operations, and -preview=dip1000 checks that `scope` references never
+# outlive what they point to. audit.sh (run by `make test`) checks that no
+# code opts out with @trusted or @system.
 
-# make DEBUG=1 traces parsing on stderr
-ifdef DEBUG
-CFLAGS += -DDEBUG
-endif
+DC     = ldc2
+DFLAGS = -preview=dip1000 -w -de -boundscheck=on -g -I=source
 
-.PHONY: all test sanitize clean leak-linux leak-mac
+SRCS = source/ubiquiti/parser.d source/ubiquiti/sample.d
 
-all: parser
+# LDC's own sanitizer runtime is missing from Homebrew's LDC, so link
+# Homebrew LLVM's: AddressSanitizer, and libFuzzer (which needs libc++).
+LLVM_RT   = $(firstword $(wildcard /opt/homebrew/opt/llvm/lib/clang/*/lib/darwin))
+ASAN_LIBS = -L$(LLVM_RT)/libclang_rt.asan_osx_dynamic.dylib -L-rpath -L$(LLVM_RT)
+FUZZ_LIBS = -L$(LLVM_RT)/libclang_rt.fuzzer_osx.a $(ASAN_LIBS) -L-lc++
+FUZZ_TIME ?= 60
 
-parser: main.o parser.o
-	$(CC) $(CFLAGS) -o $@ $^
+.PHONY: all release test sanitize fuzz audit clean
 
-tests: tests.o parser.o
-	$(CC) $(CFLAGS) -o $@ $^
+all: ubiquiti-parser
 
-%.o: %.c parser.h
-	$(CC) $(CFLAGS) -c -o $@ $<
+ubiquiti-parser: source/app.d $(SRCS)
+	$(DC) $(DFLAGS) -od=obj/debug -of=$@ source/app.d $(SRCS)
 
-main.o tests.o: sample_packet.h
+# Optimised build. -release does not turn off bounds checks in @safe code,
+# and -boundscheck=on keeps them everywhere regardless.
+release: source/app.d $(SRCS)
+	$(DC) $(DFLAGS) -O3 -release -od=obj/release -of=ubiquiti-parser source/app.d $(SRCS)
 
-test: tests
-	./tests
+parser-tests: tests/parser_test.d $(SRCS)
+	$(DC) $(DFLAGS) -unittest -main -od=obj/tests -of=$@ tests/parser_test.d $(SRCS)
 
-# Build the tests with address and undefined-behaviour sanitizers and run them.
-sanitize: tests.c parser.c parser.h sample_packet.h
-	$(CC) $(CFLAGS) $(SANITIZE) -o tests-sanitize tests.c parser.c
-	./tests-sanitize
+test: audit parser-tests
+	./parser-tests
+
+# Run the tests under AddressSanitizer.
+sanitize: tests/parser_test.d $(SRCS)
+	$(DC) $(DFLAGS) -unittest -main -fsanitize=address $(ASAN_LIBS) \
+	    -od=obj/sanitize -of=parser-tests-sanitize tests/parser_test.d $(SRCS)
+	./parser-tests-sanitize
+
+# Fuzz the parser with libFuzzer and AddressSanitizer for FUZZ_TIME seconds.
+fuzz: fuzz/fuzz.d $(SRCS)
+	$(DC) $(DFLAGS) -O -fsanitize=fuzzer,address $(FUZZ_LIBS) \
+	    -od=obj/fuzz -of=fuzz-parser fuzz/fuzz.d $(SRCS)
+	mkdir -p fuzz-corpus
+	./fuzz-parser -max_total_time=$(FUZZ_TIME) fuzz-corpus
+
+audit:
+	./audit.sh
 
 clean:
-	rm -rf *.o *.dSYM parser tests tests-sanitize valgrind-out.txt
-
-leak-linux: parser tests
-	rm -f valgrind-out.txt
-	valgrind --leak-check=full \
-			 --show-leak-kinds=all \
-			 --track-origins=yes \
-			 --verbose \
-			 --log-file=valgrind-out.txt \
-			 ./parser
-	valgrind --leak-check=full --error-exitcode=1 ./tests
-
-leak-mac: parser tests
-	leaks --atExit -- ./parser
-	leaks --atExit -- ./tests
+	rm -rf obj *.dSYM ubiquiti-parser parser-tests parser-tests-sanitize fuzz-parser fuzz-corpus crash-* leak-* timeout-*
