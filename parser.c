@@ -51,6 +51,17 @@ struct ubiquity {
 };
 
 static void add_address(struct ubiquity *ubi, const char *ip, const char *mac) {
+    // Skip if this exact IP/MAC pair is already in the list.
+    for (const struct ip_mac_address *current = ubi->addresses;
+         current != nullptr;
+         current = current->next) {
+        if (strcmp(current->ip_address, ip) == 0 &&
+            strcmp(current->mac_address, mac) == 0) {
+            printf("%s %s already exists\n", ip, mac);
+            return;
+        }
+    }
+
     struct ip_mac_address *new = malloc(sizeof(struct ip_mac_address));
     if (new == nullptr) {
         return;
@@ -83,10 +94,8 @@ static void print_addresses(const struct ubiquity *ubi) {
     for (const struct ip_mac_address *current = ubi->addresses;
          current != nullptr;
          current = current->next) {
-        printf("%p->", (const void *)current);
+        printf("%s -> %s\n", current->ip_address, current->mac_address);
     }
-
-    printf("\n");
 }
 
 [[nodiscard]]
@@ -133,7 +142,6 @@ static bool parse_v2_packet([[maybe_unused]] uint8_t cmd, struct ubiquity *ubi,
                 }
                 read_mac_address(d, mac_address);
                 read_ip_address(d + 6, ip_address);
-                add_address(ubi, ip_address, mac_address);
                 add_address(ubi, ip_address, mac_address);
                 break;
             }
