@@ -1,6 +1,12 @@
-parser
-*.o
-valgrind-out.txt
-tests
-tests-sanitize
+/ubiquiti_parser
+/tests/*
+!/tests/*.nim
+!/tests/config.nims
+/fuzz/fuzz
+/fuzz-corpus/
+/tests-sanitize
+crash-*
+leak-*
+timeout-*
 *.dSYM
+nimcache/
