@@ -1,0 +1,17 @@
+[package]
+name = "ubiquiti-parser"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Parser for Ubiquiti discovery packets"
+publish = false
+
+[features]
+# cargo run --features trace prints each field to stderr while parsing
+trace = []
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+indexing_slicing = "deny"
