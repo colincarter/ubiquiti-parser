@@ -1,4 +1,8 @@
--xc
--std=c23
+-xc++
+-std=c++23
+-nostdinc++
+-fno-exceptions
+-fno-rtti
 -Wall
 -Wextra
+-Wunsafe-buffer-usage

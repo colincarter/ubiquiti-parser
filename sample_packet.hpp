@@ -1,10 +1,11 @@
-#ifndef UBIQUITI_SAMPLE_PACKET
-#define UBIQUITI_SAMPLE_PACKET
+#pragma once
 
-#include <stdint.h>
+#include "safe.hpp"
+
+namespace ubiquiti {
 
 // A captured v2 discovery packet (cmd 6, 155 bytes of fields).
-static constexpr uint8_t sample_packet[] = {
+inline constexpr uint8_t sample_packet_bytes[] = {
   2, 6, 0, 155, 2, 0, 10, 252, 236, 218, 25, 99, 240, 192, 168, 1, 20, 1, 0, 6,
   252, 236, 218, 25, 99, 240, 10, 0, 4, 0, 13, 248, 59, 11, 0, 4, 85, 66, 78,
   84, 12, 0, 4, 85, 55, 76, 84, 3, 0, 36, 66, 90, 46, 113, 99, 97, 57, 53, 54,
@@ -15,4 +16,6 @@ static constexpr uint8_t sample_packet[] = {
   27, 0, 5, 51, 46, 52, 46, 49, 36, 0, 8, 90, 86, 255, 125, 241, 210, 243, 21
 };
 
-#endif
+inline constexpr View<uint8_t> sample_packet{sample_packet_bytes};
+
+} // namespace ubiquiti
