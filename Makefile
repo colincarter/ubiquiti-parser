@@ -1,48 +1,48 @@
-CC       = cc
-CFLAGS   = -std=c23 -Wall -Wextra -Werror -g -O0
-SANITIZE = -fsanitize=address,undefined -fno-omit-frame-pointer
+ODIN     = odin
+# Strict checks. Bounds checking is always on: -no-bounds-check is never used.
+CHECKS   = -vet -vet-nil-deref -vet-uninitialized -strict-style -warnings-as-errors
+BIN      = ubiquiti-parser
 
-# make DEBUG=1 traces parsing on stderr
-ifdef DEBUG
-CFLAGS += -DDEBUG
+# make TRACE=1 prints each field to stderr while parsing
+ifdef TRACE
+CHECKS += -define:TRACE=true
 endif
 
-.PHONY: all test sanitize clean leak-linux leak-mac
+# Code that must avoid raw pointers and unchecked memory access. The test file
+# is left out: its failing allocator has to implement the allocator interface.
+SAFE_SOURCES = main.odin parser/parser.odin parser/sample.odin
+UNSAFE_PATTERN = rawptr|transmute|uintptr|raw_data|\#no_bounds_check|---|mem\.ptr_|intrinsics\.
 
-all: parser
+.PHONY: all run release test sanitize audit check clean
 
-parser: main.o parser.o
-	$(CC) $(CFLAGS) -o $@ $^
+# Debug build: tracks allocations and reports leaks and bad frees on exit.
+all:
+	$(ODIN) build . -debug $(CHECKS) -out:$(BIN)
 
-tests: tests.o parser.o
-	$(CC) $(CFLAGS) -o $@ $^
+run: all
+	./$(BIN)
 
-%.o: %.c parser.h
-	$(CC) $(CFLAGS) -c -o $@ $<
+# Optimised build. Bounds checks stay on.
+release:
+	$(ODIN) build . -o:speed $(CHECKS) -out:$(BIN)
 
-main.o tests.o: sample_packet.h
+# Any leak or bad free fails the test that caused it.
+test:
+	$(ODIN) test parser -debug $(CHECKS) -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:parser-tests
 
-test: tests
-	./tests
+# Run the tests under AddressSanitizer as well.
+sanitize:
+	$(ODIN) test parser -debug -sanitize:address $(CHECKS) -out:parser-tests-sanitize
 
-# Build the tests with address and undefined-behaviour sanitizers and run them.
-sanitize: tests.c parser.c parser.h sample_packet.h
-	$(CC) $(CFLAGS) $(SANITIZE) -o tests-sanitize tests.c parser.c
-	./tests-sanitize
+# Fail if the parser or main use raw pointers or turn off bounds checks.
+audit:
+	@if grep -nE '$(UNSAFE_PATTERN)' $(SAFE_SOURCES); then \
+		echo "audit: unsafe construct found"; exit 1; \
+	else \
+		echo "audit: no raw pointers, transmutes or unchecked access"; \
+	fi
+
+check: audit test sanitize
 
 clean:
-	rm -rf *.o *.dSYM parser tests tests-sanitize valgrind-out.txt
-
-leak-linux: parser tests
-	rm -f valgrind-out.txt
-	valgrind --leak-check=full \
-			 --show-leak-kinds=all \
-			 --track-origins=yes \
-			 --verbose \
-			 --log-file=valgrind-out.txt \
-			 ./parser
-	valgrind --leak-check=full --error-exitcode=1 ./tests
-
-leak-mac: parser tests
-	leaks --atExit -- ./parser
-	leaks --atExit -- ./tests
+	rm -rf $(BIN) parser-tests parser-tests-sanitize *.dSYM
