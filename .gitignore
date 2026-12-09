@@ -1,6 +1,2 @@
-parser
-*.o
-valgrind-out.txt
-tests
-tests-sanitize
-*.dSYM
+.zig-cache/
+zig-out/
