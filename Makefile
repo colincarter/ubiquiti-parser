@@ -1,48 +1,50 @@
-CC       = cc
-CFLAGS   = -std=c23 -Wall -Wextra -Werror -g -O0
-SANITIZE = -fsanitize=address,undefined -fno-omit-frame-pointer
+# Goose build. Bounds checks are on in every Goose build; --debug adds
+# overflow checks and range checks on `as` casts.
 
-# make DEBUG=1 traces parsing on stderr
-ifdef DEBUG
-CFLAGS += -DDEBUG
-endif
+GOOSE  = goose
+LLVM  ?= /opt/homebrew/opt/llvm
+CLANG  = $(LLVM)/bin/clang
+SAN    = -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 
-.PHONY: all test sanitize clean leak-linux leak-mac
+SRCS   = src/ubiquiti.goose src/sample.goose
 
-all: parser
+.PHONY: all run test sanitize fuzz audit clean
 
-parser: main.o parser.o
-	$(CC) $(CFLAGS) -o $@ $^
+all: build/parser
 
-tests: tests.o parser.o
-	$(CC) $(CFLAGS) -o $@ $^
+build/parser: $(SRCS) src/main.goose
+	$(GOOSE) build src/main.goose -o $@
 
-%.o: %.c parser.h
-	$(CC) $(CFLAGS) -c -o $@ $<
+run: build/parser
+	./build/parser
 
-main.o tests.o: sample_packet.h
+# The tests, optimised and then with --debug's extra checks.
+test: audit
+	$(GOOSE) run tests/tests.goose
+	$(GOOSE) run tests/tests.goose --debug
 
-test: tests
-	./tests
+# The tests compiled to C and built with ASan and UBSan.
+sanitize: build/tests-san
+	./build/tests-san
 
-# Build the tests with address and undefined-behaviour sanitizers and run them.
-sanitize: tests.c parser.c parser.h sample_packet.h
-	$(CC) $(CFLAGS) $(SANITIZE) -o tests-sanitize tests.c parser.c
-	./tests-sanitize
+build/tests-san: $(SRCS) tests/tests.goose
+	@mkdir -p build
+	$(GOOSE) tests/tests.goose --debug --standalone -o build/tests-san.c
+	$(CLANG) -O1 -g $(SAN) -o $@ build/tests-san.c -lm -pthread
+
+# libFuzzer, with ASan and UBSan. FUZZ_SECONDS=0 runs until stopped.
+FUZZ_SECONDS ?= 60
+fuzz: build/fuzz
+	@mkdir -p build/corpus
+	./build/fuzz -max_total_time=$(FUZZ_SECONDS) -max_len=1024 build/corpus
+
+build/fuzz: $(SRCS) fuzz/fuzz.goose fuzz/fuzz_main.c
+	@mkdir -p build
+	$(GOOSE) fuzz/fuzz.goose --standalone --header build/fuzz.h -o build/fuzz.c
+	$(CLANG) -O1 -g -fsanitize=fuzzer $(SAN) -Ibuild -o $@ build/fuzz.c fuzz/fuzz_main.c -lm -pthread
+
+audit:
+	./audit.sh
 
 clean:
-	rm -rf *.o *.dSYM parser tests tests-sanitize valgrind-out.txt
-
-leak-linux: parser tests
-	rm -f valgrind-out.txt
-	valgrind --leak-check=full \
-			 --show-leak-kinds=all \
-			 --track-origins=yes \
-			 --verbose \
-			 --log-file=valgrind-out.txt \
-			 ./parser
-	valgrind --leak-check=full --error-exitcode=1 ./tests
-
-leak-mac: parser tests
-	leaks --atExit -- ./parser
-	leaks --atExit -- ./tests
+	rm -rf build
