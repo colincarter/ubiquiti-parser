@@ -1,3 +1,6 @@
 parser
 *.o
 valgrind-out.txt
+tests
+tests-sanitize
+*.dSYM
