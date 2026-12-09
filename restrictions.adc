@@ -1,0 +1,25 @@
+--  Applied to every unit in the project (see Builder in ubiquiti_parser.gpr).
+--  They forbid the ways around Ada's runtime checks, so breaking one is a
+--  compile error. The standard library's own units are exempt, so the
+--  standard containers can still manage their memory internally.
+
+--  No unchecked freeing, type conversion or pointer escape.
+pragma Restrictions (No_Unchecked_Deallocation);
+pragma Restrictions (No_Unchecked_Conversion);
+pragma Restrictions (No_Unchecked_Access);
+pragma Restrictions (No_Use_Of_Attribute => Unrestricted_Access);
+
+--  No allocating with `new`: dynamic data lives in the standard containers.
+pragma Restrictions (No_Allocators);
+
+--  No raw addresses, overlays or calls into C. (System.Storage_Elements is
+--  allowed: the standard containers use it, and without the Address
+--  attribute or address-to-pointer conversion it cannot reach memory.)
+pragma Restrictions (No_Use_Of_Attribute => Address);
+pragma Restrictions (No_Specification_Of_Aspect => Address);
+pragma Restrictions (No_Dependence => System.Address_To_Access_Conversions);
+pragma Restrictions (No_Dependence => Interfaces.C);
+pragma Restrictions (No_Use_Of_Pragma => Import);
+
+--  No turning runtime checks off.
+pragma Restrictions (No_Use_Of_Pragma => Suppress);

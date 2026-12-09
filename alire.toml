@@ -1,0 +1,26 @@
+name = "ubiquiti_parser"
+description = "Parser for Ubiquiti discovery packets, written in Ada"
+version = "0.1.0-dev"
+authors = ["Colin Carter"]
+
+executables = ["ubiquiti_parser"]
+
+# Keep every runtime check and assertion on in all build profiles, and
+# treat compiler warnings as errors.
+[build-switches]
+"*".ada_version = "Ada2022"
+"*".runtime_checks = "Everything"
+"*".contracts = "Yes"
+"*".compile_checks = "Errors"
+# GNAT style checks (without "every subprogram needs a separate spec"),
+# with lines up to 100 characters.
+"*".style_checks = ["-gnaty3aAbcefhiklnprtux", "-gnatyM100"]
+
+# `alr test` builds and runs the test program.
+[[actions]]
+type = "test"
+command = ["alr", "build"]
+
+[[actions]]
+type = "test"
+command = ["bin/parser_tests"]
