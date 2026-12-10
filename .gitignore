@@ -1,6 +1,9 @@
 parser
-*.o
-valgrind-out.txt
 tests
 tests-sanitize
+fuzz-parser
+fuzz-corpus/
+crash-*
+leak-*
+timeout-*
 *.dSYM

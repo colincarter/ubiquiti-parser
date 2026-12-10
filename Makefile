@@ -1,48 +1,69 @@
-CC       = cc
-CFLAGS   = -std=c23 -Wall -Wextra -Werror -g -O0
-SANITIZE = -fsanitize=address,undefined -fno-omit-frame-pointer
+# C++23 with the standard library, but no exceptions.
+#
+# -fno-exceptions -fno-rtti  throw, try and dynamic_cast are compile errors.
+#                            Where libc++ would throw (such as running out
+#                            of memory) the program aborts instead.
+# _LIBCPP_HARDENING_MODE     libc++ checks every index into std::span,
+#                            std::array, std::vector and std::string_view,
+#                            and every std::expected access, and traps on a
+#                            bad one, in every build
+# -Wunsafe-buffer-usage      raw pointer indexing and arithmetic are errors,
+#                            so memory is reached only through checked types
+#                            (one audited exception in fuzz.cpp; see audit.sh)
 
-# make DEBUG=1 traces parsing on stderr
-ifdef DEBUG
-CFLAGS += -DDEBUG
-endif
+CXX      = clang++
+CXXFLAGS = -std=c++23 -fno-exceptions -fno-rtti \
+           -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE \
+           -Wall -Wextra -Wpedantic -Werror \
+           -Wconversion -Wsign-conversion -Wshadow -Wold-style-cast \
+           -Wcast-qual -Wimplicit-fallthrough -Wswitch-enum \
+           -Wunsafe-buffer-usage \
+           -g -O1
+SANITIZE = -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 
-.PHONY: all test sanitize clean leak-linux leak-mac
+# libFuzzer ships with Homebrew LLVM, not Apple's clang. Its libc++ is
+# used for the whole fuzzer build.
+LLVM     = /opt/homebrew/opt/llvm
+FUZZ_CXX = $(LLVM)/bin/clang++
+FUZZ_LIB = -L$(LLVM)/lib/c++ -Wl,-rpath,$(LLVM)/lib/c++
+FUZZ_TIME ?= 60
+
+SRCS = parser.cpp
+HDRS = parser.hpp sample_packet.hpp
+
+.PHONY: all run test sanitize fuzz audit clean
 
 all: parser
 
-parser: main.o parser.o
-	$(CC) $(CFLAGS) -o $@ $^
+parser: main.cpp $(SRCS) $(HDRS)
+	$(CXX) $(CXXFLAGS) -o $@ main.cpp $(SRCS)
 
-tests: tests.o parser.o
-	$(CC) $(CFLAGS) -o $@ $^
+run: parser
+	./parser
 
-%.o: %.c parser.h
-	$(CC) $(CFLAGS) -c -o $@ $<
+tests: tests.cpp $(SRCS) $(HDRS)
+	$(CXX) $(CXXFLAGS) -o $@ tests.cpp $(SRCS)
 
-main.o tests.o: sample_packet.h
-
-test: tests
+# The sanitizer build is part of the tests: libc++'s checks stop bad
+# indexes, but only ASan catches a reference kept past a vector's growth.
+test: audit tests sanitize
 	./tests
 
 # Build the tests with address and undefined-behaviour sanitizers and run them.
-sanitize: tests.c parser.c parser.h sample_packet.h
-	$(CC) $(CFLAGS) $(SANITIZE) -o tests-sanitize tests.c parser.c
+sanitize: tests.cpp $(SRCS) $(HDRS)
+	$(CXX) $(CXXFLAGS) $(SANITIZE) -o tests-sanitize tests.cpp $(SRCS)
 	./tests-sanitize
 
+# Fuzz the parser with libFuzzer, ASan and UBSan for FUZZ_TIME seconds.
+fuzz: fuzz.cpp $(SRCS) $(HDRS)
+	$(FUZZ_CXX) $(CXXFLAGS) -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
+	    $(FUZZ_LIB) -o fuzz-parser fuzz.cpp $(SRCS)
+	mkdir -p fuzz-corpus
+	./fuzz-parser -max_total_time=$(FUZZ_TIME) fuzz-corpus
+
+# Check for what the compiler flags can't catch.
+audit:
+	./audit.sh
+
 clean:
-	rm -rf *.o *.dSYM parser tests tests-sanitize valgrind-out.txt
-
-leak-linux: parser tests
-	rm -f valgrind-out.txt
-	valgrind --leak-check=full \
-			 --show-leak-kinds=all \
-			 --track-origins=yes \
-			 --verbose \
-			 --log-file=valgrind-out.txt \
-			 ./parser
-	valgrind --leak-check=full --error-exitcode=1 ./tests
-
-leak-mac: parser tests
-	leaks --atExit -- ./parser
-	leaks --atExit -- ./tests
+	rm -rf *.dSYM parser tests tests-sanitize fuzz-parser fuzz-corpus crash-* leak-* timeout-*

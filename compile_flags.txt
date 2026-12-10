@@ -1,4 +1,8 @@
--xc
--std=c23
+-xc++
+-std=c++23
+-fno-exceptions
+-fno-rtti
+-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE
 -Wall
 -Wextra
+-Wunsafe-buffer-usage
